@@ -31,7 +31,8 @@ def phi1(t: torch.Tensor) -> torch.Tensor:
         Tensor: Result of phi1 function.
     """
     input_dtype = t.dtype
-    t = t.to(dtype=torch.float64)
+    # MPS does not support float64; fall back to float32 for the expm1 math.
+    t = t.to(dtype=torch.float32 if t.device.type == "mps" else torch.float64)
     return (torch.expm1(t) / t).to(dtype=input_dtype)
 
 
@@ -46,7 +47,7 @@ def phi2(t: torch.Tensor) -> torch.Tensor:
         Tensor: Result of phi2 function.
     """
     input_dtype = t.dtype
-    t = t.to(dtype=torch.float64)
+    t = t.to(dtype=torch.float32 if t.device.type == "mps" else torch.float64)
     return ((phi1(t) - 1.0) / t).to(dtype=input_dtype)
 
 

@@ -39,6 +39,13 @@ from cosmos_policy._src.predict2.tokenizers.wan2pt1 import WanVAE_ as BaseWanVAE
 from cosmos_policy._src.predict2.tokenizers.wan2pt1_2d_plugins import plugin_mount
 from cosmos_policy._src.predict2.utils.tokenizer_benchmarking import BenchmarkTimes
 from cosmos_policy.utils.checkpoint_utils import resolve_checkpoint_path
+from cosmos_policy.utils.utils import get_inference_device
+
+
+def _cuda_synchronize() -> None:
+    """torch.cuda.synchronize() that is a no-op when CUDA is unavailable."""
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
 
 
 class WanVAE_(BaseWanVAE_):
@@ -210,7 +217,7 @@ class CosmosPolicyWanVAE:
         load_mean_std=False,
         mean_std_path: str = "hf://nvidia/Cosmos-Predict2-2B-Video2World/tokenizer/mean_std.pt",
         dtype=torch.bfloat16,
-        device="cuda",
+        device=None,
         is_amp=True,
         benchmark: bool = False,
         temporal_window: int = 4,
@@ -218,6 +225,11 @@ class CosmosPolicyWanVAE:
         cp_grid_shape: Optional[tuple[int, int]] = None,
     ):
         self.dtype = dtype
+        if device is None:
+            # cuda -> mps -> cpu, resolved at runtime
+            device = get_inference_device()
+        else:
+            device = torch.device(device)
         self.device = device
         self.benchmark = benchmark
         self.temporal_window = temporal_window
@@ -293,8 +305,11 @@ class CosmosPolicyWanVAE:
         if not is_amp:
             self.model = self.model.to(dtype=dtype)
             self.context = nullcontext()
-        else:
+        elif self.device.type == "cuda":
             self.context = torch.amp.autocast("cuda", dtype=dtype)
+        else:
+            # torch.amp.autocast("cuda", ...) is not usable on non-CUDA devices (e.g. mps/cpu).
+            self.context = nullcontext()
 
     def count_param(self):
         return sum(p.numel() for p in self.model.parameters())
@@ -316,7 +331,7 @@ class CosmosPolicyWanVAE:
                     log.warning(str(e))
                     self._disable_context_parallel()
         if self.benchmark:
-            torch.cuda.synchronize()
+            _cuda_synchronize()
             benchmark_times = BenchmarkTimes()
             total_time = time.perf_counter()
         in_dtype = videos.dtype
@@ -324,15 +339,15 @@ class CosmosPolicyWanVAE:
             if not self.is_amp:
                 videos = videos.to(self.dtype)
             if self.benchmark:
-                torch.cuda.synchronize()
+                _cuda_synchronize()
                 model_time = time.perf_counter()
             latent = self.model.encode(videos, self.scale, clear_encoder_cache)
             if self.benchmark:
-                torch.cuda.synchronize()
+                _cuda_synchronize()
                 benchmark_times.model_invocation = time.perf_counter() - model_time
         latent = latent.to(in_dtype)
         if self.benchmark:
-            torch.cuda.synchronize()
+            _cuda_synchronize()
             benchmark_times.total = time.perf_counter() - total_time
             return latent, benchmark_times
         return latent
@@ -340,7 +355,7 @@ class CosmosPolicyWanVAE:
     @torch.no_grad()
     def decode(self, zs, clear_decoder_cache=True):
         if self.benchmark:
-            torch.cuda.synchronize()
+            _cuda_synchronize()
             benchmark_times = BenchmarkTimes()
             total_time = time.perf_counter()
         if self.is_parallel:
@@ -361,18 +376,18 @@ class CosmosPolicyWanVAE:
             if not self.is_amp:
                 zs = zs.to(self.dtype)
             if self.benchmark:
-                torch.cuda.synchronize()
+                _cuda_synchronize()
                 model_time = time.perf_counter()
             video_recon = self.model.decode(zs, self.scale, clear_decoder_cache)
             if self.benchmark:
-                torch.cuda.synchronize()
+                _cuda_synchronize()
                 benchmark_times.model_invocation = time.perf_counter() - model_time
         video_recon = video_recon.to(in_dtype)
         if self.is_parallel and self.context_parallel_enabled:
             # Decoder splits tensors into CP chunks after attention (it is assumed all ranks in CP group have same data before execution), so we only need to gather at the end
             video_recon = self._cat_outputs_cp(video_recon)
         if self.benchmark:
-            torch.cuda.synchronize()
+            _cuda_synchronize()
             benchmark_times.total = time.perf_counter() - total_time
             return video_recon, benchmark_times
         return video_recon

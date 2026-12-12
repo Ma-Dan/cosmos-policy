@@ -18,7 +18,10 @@ import re
 from random import randint
 from typing import List, Tuple
 
-import decord
+try:  # decord has no macOS arm64 / aarch64 wheels; video dataset decoding is unavailable without it
+    import decord
+except ImportError:
+    decord = None
 import numpy as np
 import torch
 from PIL import Image

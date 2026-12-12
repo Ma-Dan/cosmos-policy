@@ -102,11 +102,12 @@ def load_model_from_checkpoint(
     # Freeze the config so developers don't change it during training.
     config.freeze()  # type: ignore
     misc.set_random_seed(seed=seed, by_rank=True)
-    # Initialize cuDNN.
-    torch.backends.cudnn.deterministic = config.trainer.cudnn.deterministic
-    torch.backends.cudnn.benchmark = config.trainer.cudnn.benchmark
-    # Floating-point precision settings.
-    torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = True
+    # Initialize cuDNN (only meaningful when CUDA is available).
+    if torch.cuda.is_available():
+        torch.backends.cudnn.deterministic = config.trainer.cudnn.deterministic
+        torch.backends.cudnn.benchmark = config.trainer.cudnn.benchmark
+        # Floating-point precision settings.
+        torch.backends.cudnn.allow_tf32 = torch.backends.cuda.matmul.allow_tf32 = True
 
     log.info(f"Loading model from {s3_checkpoint_dir}")
 
@@ -225,7 +226,7 @@ def load_model_state_dict_from_checkpoint(
         # Load on rank0 only and broadcast
         if distributed.is_rank0():
             log.info(f"Loading model cached locally from {local_s3_ckpt_fp}")
-            local_state_dict = easy_io.load(local_s3_ckpt_fp, weights_only=INTERNAL)
+            local_state_dict = easy_io.load(local_s3_ckpt_fp, weights_only=INTERNAL, map_location="cpu")
 
             # Handle LoRA key mapping if the model uses LoRA and checkpoint is in .pt format
             if (
@@ -308,9 +309,10 @@ def load_model_state_dict_from_checkpoint(
                             "backend": "s3",
                             "s3_credential_path": "credentials/s3_training.secret",
                         },
+                        map_location="cpu",
                     )
                 else:
-                    pt_state_dict = easy_io.load(s3_checkpoint_dir)
+                    pt_state_dict = easy_io.load(s3_checkpoint_dir, map_location="cpu")
                 # Handle different .pt checkpoint formats
                 if "model" in pt_state_dict:
                     # Checkpoint contains multiple components (model, optimizer, etc.)
@@ -352,7 +354,8 @@ def load_model_state_dict_from_checkpoint(
             easy_io.dump(model.state_dict(), local_s3_ckpt_fp)
 
     # Clear unused reserved memory from fp32
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return model
 
 

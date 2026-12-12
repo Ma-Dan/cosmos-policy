@@ -1,0 +1,69 @@
+# requirements-mac.txt
+#
+# Apple Silicon (no NVIDIA GPU) environment for cosmos-policy inference
+# (README "Quick Start" / LIBERO eval path).
+#
+# Usage (conda; python 3.10–3.12 all work — requires-python >=3.10):
+#   conda create -n cosmos python=3.10 -y
+#   conda activate cosmos
+#   pip install -r requirements-mac.txt
+#   pip install -e . --no-deps          # install the cosmos_policy package itself
+#
+# Notes:
+# * torch comes from PyPI (macOS arm64 wheel, MPS backend included).
+#   NOT the nvidia-cosmos cu128/cu130 indexes.
+# * CUDA-only packages are intentionally absent:
+#   flash-attn, natten, transformer-engine, triton, xformers, decord, nvidia-*.
+#   Code paths requiring them must use the CPU/MPS fallbacks.
+# * `pip install -e . --no-deps` avoids resolving the full pyproject.toml
+#   dependency set (which contains Linux/CUDA-only packages).
+
+# ---- torch stack (PyPI macOS arm64, MPS-enabled) ----
+torch==2.7.0
+torchvision==0.22.0
+
+# ---- core model / config stack (imported by the inference path) ----
+attrs>=25.3.0
+einops>=0.8.1
+filelock>=3.0.0
+h5py>=3.15.1
+huggingface-hub>=0.36.0
+hydra-core>=1.3.2
+imageio[ffmpeg]>=2.37.0
+loguru>=0.7.3
+numpy>=2.0.0
+omegaconf>=2.3.0
+packaging>=23.0
+peft>=0.17.1
+pillow>=11.1.0
+pyyaml>=6.0.3
+requests>=2.32.0
+safetensors>=0.6.2
+sentencepiece>=0.2.1
+tqdm>=4.67.1
+transformers==4.57.1
+nvidia-ml-py>=13.580.82        # provides pynvml (imported unguarded in imaginaire distributed.py)
+
+# ---- LIBERO Quick Start / simulation eval ----
+bddl
+cloudpickle
+draccus
+easydict
+future
+gym
+gymnasium
+hf-egl-probe                 # provides the importable `egl_probe` module (mac-buildable fork)
+imageio-ffmpeg
+mujoco==3.3.2
+opencv-python>=4.11.0.86
+psutil
+robosuite==1.4.0
+tensorboard
+tensorboardX
+thop
+wandb>=0.22.2
+# NOTE: `libero==0.1.1` and `robomimic==0.2.0` are NOT listed here because
+# robomimic hard-depends on `egl_probe`, a Linux-only C++/CMake package that
+# cannot build on macOS. Install them separately with --no-deps (their other
+# deps are all listed above):
+#   pip install --no-deps robomimic==0.2.0 libero==0.1.1

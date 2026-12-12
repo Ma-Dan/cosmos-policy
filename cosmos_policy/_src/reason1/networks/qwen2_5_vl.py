@@ -65,7 +65,8 @@ else:
     print("flash_attn_2 not available")
     flash_attn_varlen_func = None
 
-assert is_flash_attn_2_available(), "flash_attn_2 not available. run pip install flash_attn"
+# flash_attn is CUDA-only; without it the Qwen2.5-VL encoder classes defined below
+# cannot run, but importing them stays possible (T5-based configs never use them).
 
 logger = logging.get_logger(__name__)
 

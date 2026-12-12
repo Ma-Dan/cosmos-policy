@@ -148,6 +148,12 @@ def attention(
             SDPA_BACKENDS = [SDPBackend.EFFICIENT_ATTENTION]
             BEST_SDPA_BACKEND = SDPBackend.EFFICIENT_ATTENTION
 
+        # Non-CUDA, non-CPU devices (e.g. Apple Silicon MPS) have no FLASH/CUDNN/EFFICIENT
+        # kernels; allow the universal MATH backend there. get_device_cc() returns 0 on them.
+        if compute_cap == 0 and q.device.type not in ("cpu", "cuda"):
+            SDPA_BACKENDS = [SDPBackend.MATH]
+            BEST_SDPA_BACKEND = SDPBackend.MATH
+
         if deterministic:
             raise NotImplementedError(
                 "Deterministic mode in attention is only supported when Flash Attention 3 is available."

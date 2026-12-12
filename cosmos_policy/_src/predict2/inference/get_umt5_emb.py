@@ -544,13 +544,18 @@ class UMT5EncoderModel:
         self,
         text_len=512,
         dtype=torch.bfloat16,
-        device=torch.cuda.current_device(),
+        device=None,  # resolved lazily: cuda:0 if available, else mps/cpu
         checkpoint_path="s3://bucket/cosmos_diffusion_v2/pretrain_weights/models_t5_umt5-xxl-enc-bf16.pth",
         tokenizer_path="google/umt5-xxl",
         credential_path: Optional[str] = "credentials/s3_training.secret",
         enable_fsdp_shard: bool = False,
     ):
         assert not enable_fsdp_shard, "FSDP is not supported for UMT5"
+        if device is None:
+            if torch.cuda.is_available():
+                device = torch.cuda.current_device()
+            else:
+                device = "cpu"
         self.text_len = text_len
         self.dtype = dtype
         self.device = device

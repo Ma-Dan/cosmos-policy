@@ -925,11 +925,24 @@ def get_checkpoint_by_hf(checkpoint_hf: str) -> str:
     repo_id = "/".join(parts[:2])  # org/repo
     filename = "/".join(parts[2:])  # path/to/file.pth
     log.info(f"Downloading checkpoint from HuggingFace: {repo_id}/{filename}")
-    path = hf_hub_download(
-        repo_id=repo_id,
-        repo_type="model",
-        filename=filename,
-    )
+    try:
+        path = hf_hub_download(
+            repo_id=repo_id,
+            repo_type="model",
+            filename=filename,
+        )
+    except Exception as e:
+        # Offline / unreachable Hub: return the original URI instead of crashing the
+        # config import. config.checkpoint.load_path is overridden at load time by
+        # model_loader when an explicit checkpoint is provided, so the base-model
+        # URI is typically never actually read during inference. If the file IS
+        # needed (e.g. the VAE tokenizer.pth), the later load will fail loudly.
+        log.warning(
+            f"Could not download {checkpoint_hf} ({type(e).__name__}: {e}). "
+            "Returning the URI as-is; pre-download the file (e.g. via hf-mirror) "
+            "if it is actually needed at load time."
+        )
+        return checkpoint_hf
     assert os.path.exists(path), path
     return path
 

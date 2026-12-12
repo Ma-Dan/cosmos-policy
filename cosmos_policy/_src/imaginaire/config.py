@@ -448,7 +448,8 @@ class Config:
 
         # broadcast job.name across all ranks to make sure it is consistent
         # otherwise, unaligned job names leads unaligned path to save checkpoints
-        job_name_tensor = torch.ByteTensor(bytearray(self.job.name, "utf-8")).cuda()
+        _job_device = "cuda" if torch.cuda.is_available() else "cpu"
+        job_name_tensor = torch.ByteTensor(bytearray(self.job.name, "utf-8")).to(_job_device)
         distributed.broadcast(job_name_tensor, 0)
         self.job.name = job_name_tensor.cpu().numpy().tobytes().decode("utf-8")
 

@@ -1,2 +1,15 @@
 /.cuda-name
 /build
+
+# --- local Mac inference artifacts ---
+__pycache__/
+*.lock
+Cosmos-Policy-LIBERO-Predict2-2B/
+future_image*.png
+future_wrist_image*.png
+input_*.png
+pred_*.png
+compare_*.png
+big_*.png
+quickstart_run*.log
+rollouts/

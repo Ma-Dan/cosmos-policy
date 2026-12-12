@@ -17,7 +17,10 @@ import io
 import random
 from typing import Optional
 
-import decord
+try:  # decord has no macOS arm64 / aarch64 wheels; video parsing is unavailable without it
+    import decord
+except ImportError:
+    decord = None
 import numpy as np
 import torch
 from einops import rearrange

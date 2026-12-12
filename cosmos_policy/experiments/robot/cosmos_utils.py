@@ -40,12 +40,12 @@ from cosmos_policy._src.predict2.inference.get_t5_emb import get_text_embedding
 from cosmos_policy._src.predict2.utils.model_loader import load_model_from_checkpoint
 from cosmos_policy.constants import ACTION_DIM
 from cosmos_policy.datasets.dataset_utils import apply_jpeg_compression_np, resize_images
-from cosmos_policy.utils.utils import duplicate_array
+from cosmos_policy.utils.utils import duplicate_array, get_inference_device
 
 # Initialize important constants
 DATE = time.strftime("%Y_%m_%d")
 DATE_TIME = time.strftime("%Y_%m_%d-%H_%M_%S")
-DEVICE = torch.device("cuda:0") if torch.cuda.is_available() else torch.device("cpu")
+DEVICE = get_inference_device()
 COSMOS_IMAGE_SIZE = 224  # Standard image size expected by Cosmos policies
 COSMOS_TEMPORAL_COMPRESSION_FACTOR = 4
 
@@ -365,7 +365,7 @@ def init_t5_text_embeddings_cache(t5_text_embeddings_path: str = None, worker_id
                 with open(t5_text_embeddings_path, "rb") as file:
                     data = pickle.load(file)
                     # Move embeddings to the appropriate device
-                    device = torch.device(f"cuda:{worker_id}" if torch.cuda.is_available() else "cpu")
+                    device = torch.device(f"cuda:{worker_id}") if torch.cuda.is_available() else DEVICE
                     for key, value in data.items():
                         if isinstance(value, torch.Tensor):
                             data[key] = value.to(device)
@@ -889,7 +889,7 @@ def get_action(
         if isinstance(task_label_or_embedding, str):
             text_embedding = get_t5_embedding_from_cache(task_label_or_embedding)
         elif isinstance(task_label_or_embedding, np.ndarray):
-            text_embedding = torch.tensor(task_label_or_embedding, dtype=torch.bfloat16).cuda()
+            text_embedding = torch.tensor(task_label_or_embedding, dtype=torch.bfloat16).to(DEVICE)
 
         # Collect all input images
         # Examples:
@@ -1035,77 +1035,77 @@ def get_action(
         raw_image_sequence = np.expand_dims(raw_image_sequence, axis=0)  # (T, H, W, C) -> (1, T, H, W, C)
         raw_image_sequence = np.tile(raw_image_sequence, (batch_size, 1, 1, 1, 1))  # (1, T, H, W, C) -> (B, T, H, W, C)
         raw_image_sequence = np.transpose(raw_image_sequence, (0, 4, 1, 2, 3))  # (B, T, H, W, C) -> (B, C, T, H, W)
-        raw_image_sequence = torch.from_numpy(raw_image_sequence).to(dtype=torch.uint8).cuda()
+        raw_image_sequence = torch.from_numpy(raw_image_sequence).to(dtype=torch.uint8).to(DEVICE)
         if cfg.use_proprio:
             # Convert proprio to tensor so that it can be injected into latent later
             proprio_tensor = (
-                torch.from_numpy(proprio).reshape(batch_size, -1).to(dtype=torch.bfloat16).cuda()
+                torch.from_numpy(proprio).reshape(batch_size, -1).to(dtype=torch.bfloat16).to(DEVICE)
             )  # (B, proprio_dim)
         data_batch = {
             "dataset_name": "video_data",
             "video": raw_image_sequence,  # (B, C, T, H, W)
-            "t5_text_embeddings": text_embedding.repeat(batch_size, 1, 1).to(dtype=torch.bfloat16).cuda(),
+            "t5_text_embeddings": text_embedding.repeat(batch_size, 1, 1).to(dtype=torch.bfloat16).to(DEVICE),
             "fps": torch.tensor(
                 [16] * batch_size, dtype=torch.bfloat16
-            ).cuda(),  # Just match the training config (always 16 FPS)
+            ).to(DEVICE),  # Just match the training config (always 16 FPS)
             "padding_mask": torch.zeros(
                 (batch_size, 1, COSMOS_IMAGE_SIZE, COSMOS_IMAGE_SIZE), dtype=torch.bfloat16
-            ).cuda(),  # Padding mask (assume no padding here)
+            ).to(DEVICE),  # Padding mask (assume no padding here)
             "num_conditional_frames": model.config.min_num_conditional_frames,  # Number of latent frames used as conditioning
             "proprio": proprio_tensor if cfg.use_proprio else None,
             # Specify the indices of various elements in the latent diffusion sequence
             "current_proprio_latent_idx": (
-                torch.tensor([current_proprio_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([current_proprio_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_proprio
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
             "current_wrist_image_latent_idx": (
-                torch.tensor([current_wrist_image_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([current_wrist_image_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_wrist_image
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
             "current_wrist_image2_latent_idx": (
-                torch.tensor([current_wrist_image2_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([current_wrist_image2_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_wrist_image
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
             "current_image_latent_idx": (
-                torch.tensor([current_image_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([current_image_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_third_person_image
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
             "current_image2_latent_idx": (
-                torch.tensor([current_image2_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([current_image2_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_third_person_image and cfg.num_third_person_images == 2
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
-            "action_latent_idx": torch.tensor([action_latent_idx] * batch_size, dtype=torch.int64).cuda(),
+            "action_latent_idx": torch.tensor([action_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE),
             "future_proprio_latent_idx": (
-                torch.tensor([future_proprio_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([future_proprio_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_proprio
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
             "future_wrist_image_latent_idx": (
-                torch.tensor([future_wrist_image_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([future_wrist_image_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_wrist_image
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
             "future_wrist_image2_latent_idx": (
-                torch.tensor([future_wrist_image2_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([future_wrist_image2_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_wrist_image and cfg.num_wrist_images == 2
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
             "future_image_latent_idx": (
-                torch.tensor([future_image_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([future_image_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_third_person_image
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
             "future_image2_latent_idx": (
-                torch.tensor([future_image2_latent_idx] * batch_size, dtype=torch.int64).cuda()
+                torch.tensor([future_image2_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE)
                 if cfg.use_third_person_image and cfg.num_third_person_images == 2
-                else torch.tensor([-1] * batch_size, dtype=torch.int64).cuda()
+                else torch.tensor([-1] * batch_size, dtype=torch.int64).to(DEVICE)
             ),
-            "value_latent_idx": torch.tensor([value_latent_idx] * batch_size, dtype=torch.int64).cuda(),
+            "value_latent_idx": torch.tensor([value_latent_idx] * batch_size, dtype=torch.int64).to(DEVICE),
         }
 
         # Generate the output latent sequence - contains the predicted action chunk, future state, and value, but
@@ -1858,16 +1858,16 @@ def persistent_parallel_worker(gpu_id, cfg, dataset_stats, task_queue, result_qu
     planning_model = None
 
     try:
-        # Initialize CUDA context for this process
-        torch.cuda.init()
+        # Initialize CUDA context for this process (only when CUDA is available;
+        # otherwise fall back to the global inference device, e.g. mps/cpu).
+        if torch.cuda.is_available():
+            torch.cuda.init()
 
-        # Set CUDA device
-        torch.cuda.set_device(gpu_id)
-        device = torch.device(f"cuda:{gpu_id}")
-
-        # Verify GPU is available
-        if not torch.cuda.is_available():
-            raise RuntimeError(f"CUDA not available on GPU {gpu_id}")
+            # Set CUDA device
+            torch.cuda.set_device(gpu_id)
+            device = torch.device(f"cuda:{gpu_id}")
+        else:
+            device = DEVICE
 
         # Initialize model on this worker (this happens only once)
         print(f"Loading model on GPU {gpu_id}...")

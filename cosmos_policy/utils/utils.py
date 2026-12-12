@@ -22,6 +22,20 @@ import torch
 from PIL import Image
 
 
+def get_inference_device() -> torch.device:
+    """
+    Resolve the best available inference device with priority cuda:0 -> mps -> cpu.
+
+    Returns:
+        torch.device: the resolved device.
+    """
+    if torch.cuda.is_available():
+        return torch.device("cuda:0")
+    if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
 def set_seed_everywhere(seed: int) -> None:
     """
     Set random seed for all random number generators for reproducibility.

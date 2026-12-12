@@ -65,9 +65,11 @@ class CosmosPolicySampler(Sampler):
         solver_option: str = "2ab",
     ) -> torch.Tensor:
         in_dtype = x_sigma_max.dtype
+        # Sampling math runs in float64; MPS does not support float64, use float32 there.
+        math_dtype = torch.float32 if x_sigma_max.device.type == "mps" else torch.float64
 
         def float64_x0_fn(x_B_StateShape: torch.Tensor, t_B: torch.Tensor) -> torch.Tensor:
-            return x0_fn(x_B_StateShape.to(in_dtype), t_B.to(in_dtype)).to(torch.float64)
+            return x0_fn(x_B_StateShape.to(in_dtype), t_B.to(in_dtype)).to(math_dtype)
 
         is_multistep = is_multi_step_fn_supported(solver_option)
         is_rk = is_runge_kutta_fn_supported(solver_option)
@@ -120,7 +122,7 @@ class CosmosPolicySampler(Sampler):
 
         sigmas_L = get_rev_ts(
             sampler_cfg.timestamps.t_min, sampler_cfg.timestamps.t_max, num_timestamps, sampler_cfg.timestamps.order
-        ).to(noisy_input_B_StateShape.device)
+        ).to(noisy_input_B_StateShape.device, dtype=torch.float32 if noisy_input_B_StateShape.device.type == "mps" else torch.float64)
 
         if num_steps > 1:
             # Normal sampling

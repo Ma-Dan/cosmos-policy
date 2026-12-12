@@ -35,6 +35,7 @@ from cosmos_policy._src.imaginaire.utils.context_parallel import broadcast
 from cosmos_policy._src.imaginaire.utils.count_params import count_params
 from cosmos_policy._src.imaginaire.utils.disabled_train import disabled_train
 from cosmos_policy._src.imaginaire.utils.easy_io import easy_io
+from cosmos_policy.utils.utils import get_inference_device
 
 T = TypeVar("T", bound="BaseCondition")
 
@@ -59,7 +60,8 @@ def broadcast_condition(condition: BaseCondition, process_group: Optional[Proces
     for key, value in kwargs.items():
         if value is not None:
             if isinstance(value, torch.Tensor):
-                value = value.cuda()
+                # cuda if available, else mps/cpu
+                value = value.to(get_inference_device())
             kwargs[key] = broadcast(value, process_group)
     kwargs["_is_broadcasted"] = True
     return type(condition)(**kwargs)

@@ -24,7 +24,11 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 import torch
-from decord import VideoReader, cpu
+try:  # decord has no macOS arm64 / aarch64 wheels; video datasets are unavailable without it
+    from decord import VideoReader, cpu
+except ImportError:
+    VideoReader = None
+    cpu = None
 from megatron.core import parallel_state
 from torch.utils.data import DataLoader, Dataset, DistributedSampler
 from torchvision import transforms as T

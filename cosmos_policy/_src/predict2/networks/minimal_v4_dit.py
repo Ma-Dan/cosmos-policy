@@ -33,7 +33,6 @@ except ImportError:
 import numpy as np
 import torch
 import torch.amp as amp
-import transformer_engine as te
 from einops import rearrange, repeat
 from einops.layers.torch import Rearrange
 from packaging.version import Version
@@ -49,10 +48,47 @@ except ImportError:
 
 from torchvision import transforms
 
-if Version(te.__version__) >= Version("2.8.0"):
-    from transformer_engine.pytorch.attention.rope import apply_rotary_pos_emb
+try:
+    import transformer_engine as te
+
+    if Version(te.__version__) >= Version("2.8.0"):
+        from transformer_engine.pytorch.attention.rope import apply_rotary_pos_emb
+    else:
+        from transformer_engine.pytorch.attention import apply_rotary_pos_emb
+except ImportError:
+    # transformer_engine is CUDA-only and may not be installed (e.g. on Apple Silicon).
+    # Fall back to a pure-torch implementation with the same semantics.
+    te = None
+
+    def apply_rotary_pos_emb(t: torch.Tensor, rope: torch.Tensor, tensor_format: str = "bshd", **kwargs):
+        """Pure-torch fallback for transformer_engine's apply_rotary_pos_emb (single-tensor variant).
+
+        Applies rotate-half style RoPE. ``rope`` holds the rotation angles with shape
+        [S, 1, 1, D] (angles duplicated across both halves of the last dim, as produced
+        by VideoRopePosition3DEmb); ``t`` is [B, S, H, D] (bshd) or [S, B, H, D] (sbhd).
+        """
+        if tensor_format == "bshd":
+            # [S, 1, 1, D] -> [1, S, 1, D] so the sequence dim broadcasts over batch.
+            rope = rope.transpose(0, 1)
+        in_dtype = t.dtype
+        t_f = t.to(torch.float32)
+        cos = rope.to(torch.float32).cos()
+        sin = rope.to(torch.float32).sin()
+
+        def _rotate_half(x):
+            x1, x2 = x.chunk(2, dim=-1)
+            return torch.cat((-x2, x1), dim=-1)
+
+        out = t_f * cos + _rotate_half(t_f) * sin
+        return out.to(in_dtype)
+
+
+# RMSNorm: use transformer_engine's when available, otherwise torch.nn.RMSNorm (torch >= 2.4).
+if te is not None:
+    _TE_RMSNorm = te.pytorch.RMSNorm
 else:
-    from transformer_engine.pytorch.attention import apply_rotary_pos_emb
+    _TE_RMSNorm = torch.nn.RMSNorm
+
 from torch.nn.attention.flex_attention import BlockMask, create_block_mask, flex_attention
 
 from cosmos_policy._src.imaginaire.attention import attention
@@ -452,10 +488,10 @@ class Attention(nn.Module):
         self.use_wan_fp32_strategy = use_wan_fp32_strategy
 
         self.q_proj = nn.Linear(query_dim, inner_dim, bias=False)
-        self.q_norm = te.pytorch.RMSNorm(self.head_dim, eps=1e-6)
+        self.q_norm = _TE_RMSNorm(self.head_dim, eps=1e-6)
 
         self.k_proj = nn.Linear(context_dim, inner_dim, bias=False)
-        self.k_norm = te.pytorch.RMSNorm(self.head_dim, eps=1e-6)
+        self.k_norm = _TE_RMSNorm(self.head_dim, eps=1e-6)
 
         self.v_proj = nn.Linear(context_dim, inner_dim, bias=False)
         self.v_norm = nn.Identity()
@@ -464,6 +500,12 @@ class Attention(nn.Module):
         self.output_dropout = nn.Dropout(dropout) if dropout > 1e-4 else nn.Identity()
 
         if self.backend == "transformer_engine":
+            if te is None:
+                raise RuntimeError(
+                    'Attention backend "transformer_engine" requires the transformer_engine package, '
+                    "which is not installed (CUDA-only). Use a different attention backend "
+                    '(e.g. "minimal_a2a" or "torch") to run without transformer_engine.'
+                )
             from transformer_engine.pytorch.attention import DotProductAttention
 
             self.attn_op = DotProductAttention(
@@ -586,7 +628,7 @@ class I2VCrossAttention(Attention):
         inner_dim = self.head_dim * self.n_heads
         self.k_img = nn.Linear(img_latent_dim, inner_dim, bias=False)
         self.v_img = nn.Linear(img_latent_dim, inner_dim, bias=False)
-        self.k_img_norm = te.pytorch.RMSNorm(self.head_dim, eps=1e-6)
+        self.k_img_norm = _TE_RMSNorm(self.head_dim, eps=1e-6)
 
     def init_weights(self) -> None:
         super().init_weights()
@@ -1554,7 +1596,7 @@ class MiniTrainDIT(WeightTrainingStat):
             use_wan_fp32_strategy=self.use_wan_fp32_strategy,
         )
 
-        self.t_embedding_norm = te.pytorch.RMSNorm(model_channels, eps=1e-6)
+        self.t_embedding_norm = _TE_RMSNorm(model_channels, eps=1e-6)
         if extra_image_context_dim is not None:
             self.img_context_proj = nn.Sequential(
                 nn.Linear(
@@ -1845,11 +1887,12 @@ class MiniTrainDIT(WeightTrainingStat):
             self.extra_pos_embedder.disable_context_parallel()
 
         # attention
+        _cp_stream = torch.cuda.Stream() if torch.cuda.is_available() else None
         for block in self.blocks:
             block.set_context_parallel_group(
                 process_group=None,
                 ranks=None,
-                stream=torch.cuda.Stream(),
+                stream=_cp_stream,
             )
 
         self._is_context_parallel_enabled = False

@@ -249,7 +249,7 @@ def differential_equation_solver(
         Returns:
             Output tensor with shape [B, StateShape].
         """
-        ones_B = torch.ones(input_xT_B_StateShape.size(0), device=input_xT_B_StateShape.device, dtype=torch.float64)
+        ones_B = torch.ones(input_xT_B_StateShape.size(0), device=input_xT_B_StateShape.device, dtype=sigmas_L.dtype)
 
         def step_fn(
             i_th: int, state: Tuple[torch.Tensor, Optional[List[torch.Tensor]]]

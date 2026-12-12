@@ -38,6 +38,7 @@ from cosmos_policy._src.imaginaire.flags import INTERNAL
 from cosmos_policy._src.imaginaire.lazy_config import LazyCall as L
 from cosmos_policy._src.imaginaire.lazy_config import LazyDict
 from cosmos_policy._src.imaginaire.lazy_config import instantiate as lazy_instantiate
+from cosmos_policy.utils.utils import get_inference_device
 from cosmos_policy._src.imaginaire.model import ImaginaireModel
 from cosmos_policy._src.imaginaire.modules.denoiser_scaling import EDMScaling, RectifiedFlowScaling
 from cosmos_policy._src.imaginaire.modules.edm_sde import EDMSDE
@@ -141,7 +142,7 @@ class DiffusionModel(ImaginaireModel):
             "float16": torch.float16,
             "bfloat16": torch.bfloat16,
         }[config.precision]
-        self.tensor_kwargs = {"device": "cuda", "dtype": self.precision}
+        self.tensor_kwargs = {"device": str(get_inference_device()), "dtype": self.precision}
         log.warning(f"DiffusionModel: precision {self.precision}")
 
         # 1. set data keys and data information
@@ -226,7 +227,7 @@ class DiffusionModel(ImaginaireModel):
                 net = fully_shard(net, mesh=self.fsdp_device_mesh, reshard_after_forward=True)
 
             with misc.timer("meta to cuda and broadcast model states"):
-                net.to_empty(device="cuda")
+                net.to_empty(device=get_inference_device())
                 # IMPORTANT: (qsh) model init should not depends on current tensor shape, or it can handle Dtensor shape.
                 net.init_weights()
 
@@ -262,7 +263,8 @@ class DiffusionModel(ImaginaireModel):
                 self.ema_exp_coefficient = np.roots([1, 7, 16 - s**-2, 12 - s**-2]).real.max()
 
                 self.net_ema_worker.copy_to(src_model=self.net, tgt_model=self.net_ema)
-        torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     def apply_fsdp(self, dp_mesh: DeviceMesh) -> None:
         """Apply FSDP to the net and net_ema."""
@@ -371,7 +373,9 @@ class DiffusionModel(ImaginaireModel):
         if self.config.text_encoder_config is not None and self.config.text_encoder_config.compute_online:
             text_embeddings = self.text_encoder.compute_text_embeddings_online(data_batch, self.input_caption_key)
             data_batch["t5_text_embeddings"] = text_embeddings
-            data_batch["t5_text_mask"] = torch.ones(text_embeddings.shape[0], text_embeddings.shape[1], device="cuda")
+            data_batch["t5_text_mask"] = torch.ones(
+                text_embeddings.shape[0], text_embeddings.shape[1], device=get_inference_device()
+            )
 
         # Get the input data to noise and denoise~(image, video) and the corresponding conditioner.
         _, x0_B_C_T_H_W, condition = self.get_data_and_condition(data_batch)
@@ -452,8 +456,8 @@ class DiffusionModel(ImaginaireModel):
     def draw_training_sigma_and_epsilon(self, x0_size: int, condition: Any) -> torch.Tensor:
         batch_size = x0_size[0]
         # if use_wan_fp32_strategy, it should be float32. But torch.randn will default to float32 so no need to any change
-        epsilon = torch.randn(x0_size, device="cuda")
-        sigma_B = self.sde.sample_t(batch_size).to(device="cuda")
+        epsilon = torch.randn(x0_size, device=get_inference_device())
+        sigma_B = self.sde.sample_t(batch_size).to(device=get_inference_device())
         if self.config.use_wan_fp32_strategy:
             assert sigma_B.dtype == torch.float32, f"sigma_B dtype is {sigma_B.dtype}, expected float32"
         sigma_B_1 = rearrange(sigma_B, "b -> b 1")  # add a dimension for T, all frames share the same sigma

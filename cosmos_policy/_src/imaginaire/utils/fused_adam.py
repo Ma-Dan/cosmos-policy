@@ -14,8 +14,14 @@
 # limitations under the License.
 
 import torch
-import transformer_engine as te
-import transformer_engine_torch as tex
+
+try:  # transformer_engine is CUDA-only; FusedAdam (a training-only fused optimizer)
+    # is unavailable without it, but inference paths never construct it.
+    import transformer_engine as te
+    import transformer_engine_torch as tex
+except ImportError:
+    te = None
+    tex = None
 
 from cosmos_policy._src.imaginaire.utils import distributed, log
 
@@ -112,6 +118,11 @@ class FusedAdam(torch.optim.Optimizer):
 
             self._step_supports_amp_scaling = True
 
+        if tex is None:
+            raise RuntimeError(
+                "FusedAdam requires transformer_engine (CUDA-only). "
+                "Use a regular torch optimizer on non-CUDA machines."
+            )
         # Skip buffer
         self._dummy_overflow_buf = torch.tensor([0], dtype=torch.int, device="cuda")
         self.multi_tensor_adam = tex.multi_tensor_adam

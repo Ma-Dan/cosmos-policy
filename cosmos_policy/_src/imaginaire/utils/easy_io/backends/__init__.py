@@ -17,7 +17,13 @@ from cosmos_policy._src.imaginaire.utils.easy_io.backends.base_backend import Ba
 from cosmos_policy._src.imaginaire.utils.easy_io.backends.boto3_backend import Boto3Backend
 from cosmos_policy._src.imaginaire.utils.easy_io.backends.http_backend import HTTPBackend
 from cosmos_policy._src.imaginaire.utils.easy_io.backends.local_backend import LocalBackend
-from cosmos_policy._src.imaginaire.utils.easy_io.backends.msc_backend import MSCBackend
+
+try:  # MSC backend is only needed for object-store paths; its Rust extension may
+    # be unavailable on some platforms (e.g. macOS without a compatible wheel).
+    from cosmos_policy._src.imaginaire.utils.easy_io.backends.msc_backend import MSCBackend
+except Exception:
+    MSCBackend = None
+
 from cosmos_policy._src.imaginaire.utils.easy_io.backends.registry_utils import (
     backends,
     prefix_to_backends,

@@ -37,7 +37,12 @@ from torch.distributed._composable.fsdp import fully_shard
 from torch.distributed.algorithms._checkpoint.checkpoint_wrapper import checkpoint_wrapper as ptd_checkpoint_wrapper
 from torch.nn.modules.module import _IncompatibleKeys
 from torchvision import transforms
-from transformer_engine.pytorch.attention import DotProductAttention
+
+try:  # transformer_engine is CUDA-only; the "transformer_engine" attention backend
+    # is unavailable without it (use the "minimal_a2a" backend on CPU/MPS machines).
+    from transformer_engine.pytorch.attention import DotProductAttention
+except ImportError:
+    DotProductAttention = None
 
 from cosmos_policy._src.imaginaire.utils import log
 from cosmos_policy._src.imaginaire.utils.context_parallel import split_inputs_cp
@@ -277,7 +282,7 @@ class WanLayerNorm(nn.LayerNorm):
         return super().forward(x)
 
 
-class SelfAttnOp(DotProductAttention):
+class SelfAttnOp(DotProductAttention if DotProductAttention is not None else nn.Module):
     def forward(
         self,
         q_B_L_H_D,
@@ -320,6 +325,11 @@ class WanSelfAttention(nn.Module):
         self.norm_k = WanRMSNorm(dim, eps=eps) if qk_norm else nn.Identity()
 
         if self.attention_backend == "transformer_engine":
+            if DotProductAttention is None:
+                raise RuntimeError(
+                    'Attention backend "transformer_engine" requires the transformer_engine '
+                    'package (CUDA-only). Use the "minimal_a2a" backend on non-CUDA machines.'
+                )
             self.attn_op = SelfAttnOp(
                 self.num_heads,
                 self.head_dim,
@@ -426,6 +436,11 @@ class WanI2VCrossAttention(WanSelfAttention):
         self.norm_k_img = WanRMSNorm(dim, eps=eps) if qk_norm else nn.Identity()
 
         if self.attention_backend == "transformer_engine":
+            if DotProductAttention is None:
+                raise RuntimeError(
+                    'Attention backend "transformer_engine" requires the transformer_engine '
+                    'package (CUDA-only). Use the "minimal_a2a" backend on non-CUDA machines.'
+                )
             self.attn_op_image = DotProductAttention(
                 self.num_heads,
                 self.head_dim,
