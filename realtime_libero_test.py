@@ -31,6 +31,15 @@ from collections import deque
 # Weights are pre-downloaded; avoid Hub access at runtime (see quickstart_mac.py).
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
+# Pre-parse --device into COSMOS_DEVICE before cosmos_policy imports: the inference
+# device is resolved once at import time (get_inference_device), so an override must
+# be visible before the first cosmos_policy module is imported.
+import sys
+
+for _i, _arg in enumerate(sys.argv):
+    if _arg == "--device" and _i + 1 < len(sys.argv) and sys.argv[_i + 1] != "auto":
+        os.environ["COSMOS_DEVICE"] = sys.argv[_i + 1]
+
 import numpy as np
 import torch
 
@@ -40,6 +49,7 @@ from cosmos_policy.experiments.robot.cosmos_utils import (
     init_t5_text_embeddings_cache,
     load_dataset_stats,
 )
+from cosmos_policy.utils.utils import get_inference_device
 from cosmos_policy.experiments.robot.libero.libero_utils import get_libero_env
 from cosmos_policy.experiments.robot.libero.run_libero_eval import (
     TASK_MAX_STEPS,
@@ -74,6 +84,9 @@ def parse_args():
     p.add_argument("--flip-display", action="store_true",
                    help="Show everything in the raw env frame (upside-down) instead of the default "
                         "upright model frame; real and predicted panels always share one orientation")
+    p.add_argument("--device", default="auto", choices=["auto", "cpu", "mps", "cuda"],
+                   help="Inference device (auto = cuda:0 -> mps -> cpu). CPU is far slower than "
+                        "MPS for this workload (debug only); set via COSMOS_DEVICE env var")
     p.add_argument("--num-denoising-steps-action", type=int, default=5, help="Denoising steps for actions")
     return p.parse_args()
 
@@ -194,7 +207,8 @@ def run_episode(args, cfg, env, task_description, model, dataset_stats, initial_
 
         # Requery the policy when the action queue is drained
         if len(action_queue) == 0:
-            torch.mps.synchronize() if torch.backends.mps.is_available() else None
+            if get_inference_device().type == "mps":
+                torch.mps.synchronize()
             start = time.time()
             action_return_dict = get_action(
                 cfg,
@@ -278,6 +292,7 @@ def main():
     print(f"Suite: {args.suite} | task {task_id}: {task_description}")
 
     set_seed_everywhere(cfg.seed)
+    print(f"Inference device: {get_inference_device()}")
     print("Loading model (this takes a few minutes)...")
     init_t5_text_embeddings_cache(cfg.t5_text_embeddings_path)
     dataset_stats = load_dataset_stats(cfg.dataset_stats_path)

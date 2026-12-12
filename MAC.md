@@ -75,11 +75,15 @@ and the tomato sauce in the basket)。输出:
 #   --hz 20                     # 动作执行节奏(0=最快);推理期间窗口会暂停
 #   --no-render                 # 无窗口(纯测速)
 #   --save-video                # 保存回放 MP4 到 rollouts/realtime_test/
+#   --device cpu                # 指定推理设备(auto/cpu/mps/cuda);CPU 远慢于 MPS,仅调试用
 #   --flip-display              # 全部面板切到原始渲染朝向(默认正立,real 与 predict 同朝向)
 ```
 
 窗口 2×2:上排为真实 agentview/腕部相机,下排为模型预测的未来图像。所有面板统一为
 正立朝向(原始渲染是上下颠倒的,显示时已翻转;预测本身即正立),real 与 predict 不会镜像。
+
+推理设备默认自动选择(cuda → mps → cpu),可用 `--device cpu` 强制(等价于环境变量
+`COSMOS_DEVICE=cpu`)。MPS 上每块查询约 30s;CPU 远慢于 MPS(见第 6 节),仅调试用。
 每个动作块 16 步开环执行,队列空时重新查询模型(打印 query 耗时与 value)。
 
 ## 4. Mac/MPS 适配补丁(相对上游)
@@ -103,3 +107,11 @@ python image_recognition.py --api-base http://192.168.1.132:8080 \
 ```
 
 注意:小模型对图像细节的批评(伪影/崩坏)可能不可靠,LIBERO 渲染本身风格较"平",以人工目测为准。
+
+## 6. MPS vs CPU 实测速度(libero_10 task 0,5 步去噪,单次动作块查询)
+
+- **MPS**:约 27–35s/块(可用)
+- **CPU**:远慢于 MPS,单块都难以完成,实测放弃——不要用 CPU 跑推理
+
+结论:Mac 上保持默认自动选择(落到 MPS)即可;`--device cpu` 仅用于调试。
+

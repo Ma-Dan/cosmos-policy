@@ -26,9 +26,23 @@ def get_inference_device() -> torch.device:
     """
     Resolve the best available inference device with priority cuda:0 -> mps -> cpu.
 
+    The COSMOS_DEVICE environment variable ("cpu", "mps", or "cuda") forces a
+    specific device; any other value (or unset) falls back to automatic resolution.
+
     Returns:
         torch.device: the resolved device.
     """
+    override = os.environ.get("COSMOS_DEVICE", "").strip().lower()
+    if override == "cpu":
+        return torch.device("cpu")
+    if override == "mps":
+        if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+            return torch.device("mps")
+        raise RuntimeError("COSMOS_DEVICE=mps but MPS is unavailable on this machine")
+    if override == "cuda":
+        if torch.cuda.is_available():
+            return torch.device("cuda:0")
+        raise RuntimeError("COSMOS_DEVICE=cuda but CUDA is unavailable on this machine")
     if torch.cuda.is_available():
         return torch.device("cuda:0")
     if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
